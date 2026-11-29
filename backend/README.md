@@ -140,7 +140,8 @@ Three measurements, because no single one is enough:
 | cleaned + mirror, 24 classes, MoveNet Lightning | 0.777 | 0.710 | 0.842 | 0.778 | 0.793 | 0.611 |
 | same, MoveNet Thunder | 0.822 | 0.782 | 0.889 | 0.828 | 0.800 | 0.652 |
 | same + `--augment-arms 2 --restarts 8` | 0.815¹ | 0.776¹ | 0.877 | 0.808 | 0.805 | 0.678 |
-| **shipped:** same, upward-dog folder cleaned + upward-dog rule | **0.835²** | **0.763²** | **0.875** | **0.800** | **0.805** | **0.687** |
+| same, upward-dog folder cleaned + upward-dog rule | 0.835² | 0.763² | 0.875 | 0.800 | 0.805 | 0.687 |
+| **shipped:** same + tree rule | **0.835²** | **0.763²** | **0.875** | **0.804** | **0.819** | **0.729** |
 
 ¹ Mean of seeds 42/7/2024; the row above scores 0.820 / 0.777 under the same
 three seeds, so CV is unchanged. The leak-free test drop comes from classes the
@@ -151,9 +152,8 @@ Wikimedia.
 ² Seed 42, classifier only, on the relabelled data (so not directly
 comparable with the rows above: 274 samples changed class). Wikimedia, with
 the rule: cobra 8/12 → 12/12, upward dog 1/6 → 3/6, Ashwa Sanchalanasana
-2/6 → 3/6. Known regression: pranamasana → tree (Wikimedia 3/4 → 1/4 top-1;
-one photo is now served as tree at 0.96), a side effect of the tree arm
-transplants that varies run to run.
+2/6 → 3/6. This retrain leaned pranamasana toward tree (Wikimedia top-1
+3/4 → 1/4); the tree rule below fixes that without retraining.
 
 Per class, for the poses that were weakest at the start (F1):
 
@@ -196,6 +196,26 @@ scores the classifier alone.
 
 **The real fix is more upward-dog images** (`docs/RECORDING_GUIDE.md`,
 `extract_video_frames.py`); with enough of them the rule can go.
+
+### Tree: needs a raised foot
+
+The tree arm transplants (`--augment-arms`) taught the classifier that tree
+can have any arms, so straight-legged standing poses with prayer or raised
+arms drift to tree: out of fold, 12 of 47 pranamasana samples on one seed,
+plus hasta uttanasana and tadasana. Retraining didn't fix it (transplanting
+arms only onto bent-knee trees changed nothing beyond noise).
+
+The second rule in `utils/pose_rules.py`: when tree is the top class but both
+knees are straight (≥160°) and both feet level (ankle height gap < 0.15
+torso lengths), tree swaps with the classifier's second choice. Knee angle
+alone would drop side-view trees, whose bent knee points at the camera and
+reads straight, but their raised foot still shows. Thresholds come from
+training data (standing poses' 95th-percentile foot gap: pranamasana 0.13,
+tadasana 0.09; tree's median: 1.19). On out-of-fold predictions (seeds 42, 7)
+it fixed 23 wrong-tree answers (14 pranamasana) and lost 6 trees, all
+top-down 3D renders with the raised foot hidden. Wikimedia: pranamasana
+1/4 → 4/4, tree precision 0.40 → 1.00 (still 2/2 found), no change in
+classifier weights.
 
 ### Per-class weak spots (cross-validation, Thunder)
 

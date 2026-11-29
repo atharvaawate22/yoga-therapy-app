@@ -69,6 +69,8 @@ def build_artifact() -> dict:
             "upwardDogMinKneeLift": pose_rules.UPWARD_DOG_MIN_KNEE_LIFT,
             "upwardDogMaxHipLift": pose_rules.UPWARD_DOG_MAX_HIP_LIFT,
             "upwardDogMinKneeDeg": pose_rules.UPWARD_DOG_MIN_KNEE_DEG,
+            "treeStraightKneeDeg": pose_rules.TREE_STRAIGHT_KNEE_DEG,
+            "treeLevelFeetGap": pose_rules.TREE_LEVEL_FEET_GAP,
         },
         "layers": layers,
     }

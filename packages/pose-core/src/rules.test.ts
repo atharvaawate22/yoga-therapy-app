@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import artifactJson from "../models/classifier.thunder.json";
-import { applyPoseRules, looksLikeUpwardDog, minKneeAngle, proneLift, type ClassifierArtifact } from "./index";
+import {
+  ankleGap,
+  applyPoseRules,
+  bothFeetDown,
+  looksLikeUpwardDog,
+  minKneeAngle,
+  proneLift,
+  type ClassifierArtifact,
+} from "./index";
 
 const rule = (artifactJson as ClassifierArtifact).thresholds;
 
@@ -21,7 +29,7 @@ function sideView(elbow: [number, number], hip: [number, number], knee: [number,
 const UPWARD_DOG = sideView([0, -1], [3, -1.3], [4.5, -0.6]);
 const COBRA = sideView([0.6, -1], [3, 0], [4.5, 0]);
 const HIGH_COBRA = sideView([0, -1], [3, -0.2], [4.5, 0]);
-const LABELS = ["cobra_pose", "tree_pose", "upward_dog"];
+const LABELS = ["cobra_pose", "boat_pose", "upward_dog"];
 
 describe("proneLift", () => {
   // Reference values printed by utils.pose_rules.prone_lift on the same bodies.
@@ -67,8 +75,53 @@ describe("upward dog rule", () => {
       Array.from(Float32Array.from([0.15, 0.05, 0.8])),
     );
     expect(Array.from(applyPoseRules(HIGH_COBRA, cobraTop, LABELS, rule))).toEqual(Array.from(cobraTop));
-    const treeTop = Float32Array.from([0.3, 0.6, 0.1]);
-    expect(Array.from(applyPoseRules(UPWARD_DOG, treeTop, LABELS, rule))).toEqual(Array.from(treeTop));
+    const boatTop = Float32Array.from([0.3, 0.6, 0.1]);
+    expect(Array.from(applyPoseRules(UPWARD_DOG, boatTop, LABELS, rule))).toEqual(Array.from(boatTop));
     expect(Array.from(cobraTop)).toEqual(Array.from(Float32Array.from([0.8, 0.05, 0.15])));
+  });
+});
+
+/** Same bodies as test_pose_rules.py: upright, front view, image y down. */
+function standing(leftKnee: [number, number] = [-0.8, 2], leftAnkle: [number, number] = [-0.8, 4]) {
+  const k: Array<[number, number]> = [
+    [0, -4], [0, 0], [0, 0], [0, 0], [0, 0],
+    [-1, -3], [1, -3], [-0.3, -2], [0.3, -2], [0, -2.4], [0, -2.4],
+    [-0.8, 0], [0.8, 0], leftKnee, [0.8, 2], leftAnkle, [0.8, 4],
+  ];
+  return Float32Array.from(k.flat());
+}
+
+const PRANAMASANA = standing();
+const TREE = standing([-2.2, 1.2], [0.5, 1.8]);
+const SIDE_VIEW_TREE = standing([-0.8, 1.5], [-0.8, 2.6]);
+
+describe("tree needs a raised foot", () => {
+  it("ships its thresholds in the classifier artifact", () => {
+    expect(rule.treeStraightKneeDeg).toBe(160);
+    expect(rule.treeLevelFeetGap).toBe(0.15);
+  });
+
+  // Reference values printed by utils.pose_rules on the same bodies.
+  it.each([
+    ["pranamasana", PRANAMASANA, 179.998719, 0],
+    ["tree", TREE, 53.1301006, 0.733333349],
+    ["side-view tree", SIDE_VIEW_TREE, 179.998005, 0.466666698],
+  ])("matches Python for %s", (_, features, knee, gap) => {
+    expect(minKneeAngle(features)).toBeCloseTo(knee, 3);
+    expect(ankleGap(features)).toBeCloseTo(gap, 5);
+  });
+
+  it("only fires with straight knees and level feet", () => {
+    expect([PRANAMASANA, TREE, SIDE_VIEW_TREE].map((f) => bothFeetDown(f, rule))).toEqual([true, false, false]);
+  });
+
+  it("falls back to the second choice", () => {
+    const labels = ["pranamasana", "tadasana", "tree_pose"];
+    const probs = Float32Array.from([0.27, 0.04, 0.69]);
+    expect(Array.from(applyPoseRules(PRANAMASANA, probs, labels, rule))).toEqual(
+      Array.from(Float32Array.from([0.69, 0.04, 0.27])),
+    );
+    expect(Array.from(applyPoseRules(TREE, probs, labels, rule))).toEqual(Array.from(probs));
+    expect(Array.from(applyPoseRules(SIDE_VIEW_TREE, probs, labels, rule))).toEqual(Array.from(probs));
   });
 });

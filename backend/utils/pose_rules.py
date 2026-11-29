@@ -22,6 +22,21 @@ lengths; front-on lunge photos hide the bent leg, but their hips sit at
 photos, and both are set from training data: on it the rule finds 21/61
 upward dogs and flags 27/615 cobras, 0/47 lunges and 0/192 low lunges.
 
+Tree pose needs a raised foot. The classifier sometimes calls standing
+prayer (pranamasana), mountain (tadasana) or raised arms (hasta uttanasana)
+tree -- out-of-fold, 12 of 47 pranamasana samples on one seed -- because the
+tree arm transplants (train_movenet_classifier.py --augment-arms) taught it
+that tree can have any arms. Retraining didn't fix it (restricting the
+transplants to bent-knee trees changed nothing beyond noise). So when the
+classifier says tree but both knees are straight AND both feet are level,
+the answer becomes the classifier's second choice. Knee angle alone isn't
+enough: in side views of tree the bent knee points at the camera and reads
+straight, but that foot is still raised. Thresholds are set on training
+data: standing poses' 95th-percentile foot gap is 0.13 (pranamasana) / 0.09
+(tadasana) torso lengths, tree's median is 1.19. On out-of-fold predictions
+(seeds 42, 7) it fixed 23 wrong-tree answers (14 pranamasana) and lost 6
+trees, all top-down 3D renders with the raised foot hidden.
+
 Mirrored in TypeScript by packages/pose-core/src/rules.ts; the thresholds are
 exported with the classifier (export_web_artifacts.py).
 """
@@ -40,9 +55,13 @@ __all__ = [
     "UPWARD_DOG_MIN_KNEE_LIFT",
     "UPWARD_DOG_MAX_HIP_LIFT",
     "UPWARD_DOG_MIN_KNEE_DEG",
+    "TREE_STRAIGHT_KNEE_DEG",
+    "TREE_LEVEL_FEET_GAP",
     "prone_lift",
     "min_knee_angle",
     "looks_like_upward_dog",
+    "ankle_gap",
+    "both_feet_down",
     "apply_pose_rules",
 ]
 
@@ -51,6 +70,8 @@ UPWARD_DOG_MIN_HIP_LIFT = 0.325
 UPWARD_DOG_MIN_KNEE_LIFT = 0.04
 UPWARD_DOG_MAX_HIP_LIFT = 0.60
 UPWARD_DOG_MIN_KNEE_DEG = 120.0
+TREE_STRAIGHT_KNEE_DEG = 160.0
+TREE_LEVEL_FEET_GAP = 0.15
 
 # (shoulder, elbow, wrist, hip, knee, ankle) per side.
 _SIDES = ((5, 7, 9, 11, 13, 15), (6, 8, 10, 12, 14, 16))
@@ -105,21 +126,44 @@ def looks_like_upward_dog(features: np.ndarray) -> np.ndarray:
     )
 
 
+def ankle_gap(features: np.ndarray) -> np.ndarray:
+    """Vertical distance between the ankles, in torso lengths (shoulder to hip midpoints)."""
+    k = np.asarray(features, dtype=np.float64).reshape(-1, NUM_KEYPOINTS, 2)
+    torso = np.linalg.norm((k[:, 5] + k[:, 6]) / 2 - (k[:, 11] + k[:, 12]) / 2, axis=1) + 1e-9
+    return np.abs(k[:, 15, 1] - k[:, 16, 1]) / torso
+
+
+def both_feet_down(features: np.ndarray) -> np.ndarray:
+    """Boolean per sample: both knees straight and both feet level -- not a tree pose."""
+    return (min_knee_angle(features) >= TREE_STRAIGHT_KNEE_DEG) & (
+        ankle_gap(features) < TREE_LEVEL_FEET_GAP
+    )
+
+
 def apply_pose_rules(
     features: np.ndarray, probs: np.ndarray, labels: Sequence[str]
 ) -> np.ndarray:
-    """Return ``probs`` with the upward-dog rule applied (input untouched).
+    """Return ``probs`` with the rules applied (input untouched).
 
-    Where cobra is the top class and the body is lifted, the cobra and
-    upward-dog probabilities swap places, so upward dog becomes the answer
-    with the confidence cobra had and the distribution still sums to 1.
-    ``probs`` is ``(C,)`` or ``(n, C)`` in ``labels`` order.
+    Each rule swaps two probabilities, so the distribution still sums to 1 and
+    the new answer gets the confidence the old one had. ``probs`` is ``(C,)``
+    or ``(n, C)`` in ``labels`` order.
+
+    - Cobra on top and the body lifted: cobra and upward dog swap.
+    - Tree on top with both feet down: tree swaps with the second choice.
     """
     out = np.array(probs, dtype=np.float32, copy=True)
-    if "cobra_pose" not in labels or "upward_dog" not in labels:
-        return out
-    cobra, updog = list(labels).index("cobra_pose"), list(labels).index("upward_dog")
+    labels = list(labels)
     batch = out.reshape(-1, len(labels))
-    fire = (batch.argmax(1) == cobra) & looks_like_upward_dog(features)
-    batch[fire, cobra], batch[fire, updog] = batch[fire, updog], batch[fire, cobra].copy()
+    rows = np.arange(len(batch))
+    if "cobra_pose" in labels and "upward_dog" in labels:
+        cobra, updog = labels.index("cobra_pose"), labels.index("upward_dog")
+        fire = (batch.argmax(1) == cobra) & looks_like_upward_dog(features)
+        batch[fire, cobra], batch[fire, updog] = batch[fire, updog], batch[fire, cobra].copy()
+    if "tree_pose" in labels and len(labels) > 1:
+        tree = labels.index("tree_pose")
+        fire = (batch.argmax(1) == tree) & both_feet_down(features)
+        second = np.argsort(batch, axis=1, kind="stable")[:, -2]
+        r, c = rows[fire], second[fire]
+        batch[r, tree], batch[r, c] = batch[r, c], batch[r, tree].copy()
     return batch.reshape(out.shape)

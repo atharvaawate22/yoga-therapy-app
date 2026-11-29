@@ -4,7 +4,7 @@
  * softmax output. Weights come from backend/export_web_artifacts.py.
  */
 import type { BodyGate } from "./features";
-import { applyPoseRules, type UpwardDogRule } from "./rules";
+import { applyPoseRules, type PoseRules } from "./rules";
 
 export type Activation = "linear" | "relu" | "softmax";
 
@@ -22,7 +22,7 @@ export interface ClassifierArtifact {
   movenetVariant: string;
   labels: string[];
   thresholds: BodyGate &
-    UpwardDogRule & {
+    PoseRules & {
       minClassProb: number;
       minClassProbLive: number;
       stabilityWindow: number;
